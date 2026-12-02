@@ -208,8 +208,9 @@ templ slotCell(d eventPage, s *model.SlotView, showStand bool) {
 				<span class="slot-main">
 					@slotBody(d.P, s, showStand)
 				</span>
-				// Where people are needed, the same button as "J'y vais".
-				<span class={ "slot-cta", templ.KV("btn primary small", s.Missing > 0) }>Je m'inscris</span>
+				// The whole cell is the link: its tint says where people are
+				// needed, so the call to action stays text.
+				<span class="slot-cta">Je m'inscris</span>
 			</a>
 		} else {
 			<div class={ "slot", slotKind(s), "st-" + s.Status, templ.KV("mine", s.Mine), templ.KV("clash", s.Clash) } style={ standStyle(s.Stand.Color) }>
@@ -235,7 +236,9 @@ templ slotBody(p *model.Planning, s *model.SlotView, showStand bool) {
 		<span class="slot-me">
 			Vous y êtes
 			if s.Clash {
-				· ⚠ en même temps qu'un autre créneau
+				·
+				@iconWarning()
+				en même temps qu'un autre créneau
 			}
 		</span>
 	} else {
@@ -273,7 +276,11 @@ templ mySlots(d eventPage) {
 					<p class="meta">
 						{ itoa(len(d.P.MySlots)) } { plural(len(d.P.MySlots), "créneau", "créneaux") } · { durationFR(d.MyP.MyDuration()) } · { itoa(len(d.MyP.Stands)) } { plural(len(d.MyP.Stands), "stand", "stands") }
 						if d.P.HasClash {
-							· <span class="warn">⚠ créneaux en même temps</span>
+							· 
+							<span class="warn">
+								@iconWarning()
+								créneaux en même temps
+							</span>
 						}
 					</p>
 					for _, s := range d.P.MySlots {
@@ -282,7 +289,10 @@ templ mySlots(d eventPage) {
 							<h3>{ s.Stand.Name }</h3>
 							<p class="muted">{ withOthers(s) }</p>
 							if s.Clash {
-								<p class="warn">⚠ En même temps qu'un autre de vos créneaux.</p>
+								<p class="warn">
+									@iconWarning()
+									En même temps qu'un autre de vos créneaux.
+								</p>
 							}
 							if d.Event.IsOpen() {
 								<form method="post" action={ templ.SafeURL(d.MeURL + "/signups/" + i64(s.MySignupID) + "/delete") } data-confirm={ "Annuler votre inscription : " + s.Stand.Name + ", " + timeRange(s.StartsAt, s.EndsAt) + " ?" } class="cancel-form">

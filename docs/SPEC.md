@@ -96,8 +96,8 @@ Derived notions (computed, not stored):
 - **Pledge status**: one sentence that says where a list stands, with the
   unit when there is one. It says "au total" and not "promis", so that it
   needs no agreement with the gender of the unit. Examples: "Rien de promis
-  pour l'instant", "14 gâteaux au total, il en manque 7, 16 de plus au
-  maximum", "Complet : 30 gâteaux au total".
+  pour l'instant, il en faut au moins 21 (30 au maximum)", "14 gâteaux au
+  total, il en manque 7 (30 au maximum)", "Complet : 30 gâteaux au total".
 - **Pledge state**: "need" when the total is under the minimum, "full" at the
   maximum, else "room". The public cards use the colors of the slots for
   it: orange for "need", flat grey for the other two. On the organizer page,

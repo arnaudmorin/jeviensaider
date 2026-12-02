@@ -34,9 +34,11 @@ func pledgeKind(l *model.PledgeListView) string {
 }
 
 // pledgeStatus says in words how a list is filled, for example "14 gâteaux au
-// total, il en manque 7, 16 de plus au maximum". It has three parts: the
-// total, the minimum, then the maximum. The words "au total" avoid an
-// agreement with the gender of the unit. A full list starts with "Complet".
+// total, il en manque 7 (30 au maximum)". It has three parts: the total, the
+// minimum, then the maximum. The maximum is the limit of the list, not what is
+// left: "20 de plus" after "il en manque 10" reads as 10 and then 20 more. The
+// words "au total" avoid an agreement with the gender of the unit. A full list
+// starts with "Complet".
 func pledgeStatus(l *model.PledgeListView) string {
 	base := "Rien de promis pour l'instant"
 	if l.Total > 0 {
@@ -47,14 +49,17 @@ func pledgeStatus(l *model.PledgeListView) string {
 	}
 	status := base
 	if l.MinItems > 0 {
-		if l.Missing > 0 {
+		switch {
+		case l.Total == 0:
+			status += ", il en faut au moins " + itoa(l.MinItems)
+		case l.Missing > 0:
 			status += ", il en manque " + itoa(l.Missing)
-		} else {
+		default:
 			status += ", c'est bon"
 		}
 	}
-	if l.Left > 0 {
-		status += ", " + itoa(l.Left) + " de plus au maximum"
+	if l.MaxItems > 0 {
+		status += " (" + itoa(l.MaxItems) + " au maximum)"
 	}
 	return status
 }

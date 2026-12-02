@@ -250,8 +250,8 @@ func TestOverlapWarningAndMyPlanning(t *testing.T) {
 	// Warn, never block: the sign-up goes through, and the grid flags it.
 	expect(t, e.post(marie, publicPath+"/slots/"+buvetteSlot+"/signup", form), http.StatusSeeOther)
 	r = e.get(marie, meLink)
-	expect(t, r, 200, "3 créneaux", "2 stands", "créneaux en même temps", "my-slot clash", "⚠ En même temps")
-	expect(t, e.get(marie, publicPath), 200, "mine clash", "⚠ en même temps")
+	expect(t, r, 200, "3 créneaux", "2 stands", "créneaux en même temps", "my-slot clash", "En même temps qu'un autre de vos créneaux")
+	expect(t, e.get(marie, publicPath), 200, "mine clash", "en même temps qu'un autre créneau")
 	// Only my stands: a third stand where I am not signed up is not shown.
 	expect(t, e.post(admin, adminPath+"/stands", url.Values{"name": {"Tombola"}}), http.StatusSeeOther)
 	ids = regexp.MustCompile(`id="stand-(\d+)"`).FindAllStringSubmatch(e.get(admin, adminPath).body, -1)

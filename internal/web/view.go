@@ -282,7 +282,7 @@ func maxValue(max int) string {
 func deleteSlotConfirm(s *model.SlotView) string {
 	msg := "Supprimer ce créneau"
 	if s.Count > 0 {
-		msg += " et ses " + itoa(s.Count) + " " + plural(s.Count, "inscription", "inscriptions")
+		msg += " et " + plural(s.Count, "son inscription", "ses "+itoa(s.Count)+" inscriptions")
 	}
 	return msg + " ?"
 }

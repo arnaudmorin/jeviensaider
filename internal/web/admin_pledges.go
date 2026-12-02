@@ -117,7 +117,7 @@ func (s *Server) adminDeletePledge(w http.ResponseWriter, r *http.Request, ev *m
 func deleteListConfirm(l *model.PledgeListView) string {
 	msg := "Supprimer la liste « " + l.Name + " »"
 	if n := len(l.Pledges); n > 0 {
-		msg += " avec ses " + itoa(n) + " " + plural(n, "inscription", "inscriptions")
+		msg += " avec " + plural(n, "son inscription", "ses "+itoa(n)+" inscriptions")
 	}
 	return msg + " ?"
 }

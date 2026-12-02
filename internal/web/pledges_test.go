@@ -137,7 +137,7 @@ func TestAdminPledgeLists(t *testing.T) {
 	expect(t, r, 200,
 		"Liste « Gâteaux sucrés » ajoutée.",
 		"À apporter", "Gâteaux sucrés", "Dépôt à 8h30",
-		html.EscapeString("Rien de promis pour l'instant, il en manque 18"),
+		html.EscapeString("Rien de promis pour l'instant, il en faut au moins 18"),
 		`id="list-`+id+`"`,
 		// The labels and the hint of the edit form.
 		"Heure de dépôt", `name="drop_off"`, `type="time"`, "Minimum", "Maximum",
@@ -356,7 +356,7 @@ func TestAdminPledgeScoping(t *testing.T) {
 	expect(t, addPledge(e, admin, adminA, listB, "Paul Martin", 1), http.StatusNotFound)
 
 	page := e.get(admin, adminB).body
-	for _, want := range []string{"Liste B", "Marie Dupont", `id="list-` + listB + `"`, "2 au total, 3 de plus au maximum"} {
+	for _, want := range []string{"Liste B", "Marie Dupont", `id="list-` + listB + `"`, "2 au total (5 au maximum)"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the list of event B lost %q:\n%s", want, page)
 		}
@@ -497,7 +497,7 @@ func TestPledgeOwnQuantityNearMaximum(t *testing.T) {
 	if r.location != pub {
 		t.Errorf("the change redirects to %q, want %q", r.location, pub)
 	}
-	expect(t, e.get(e.client(), pub), 200, "4 au total, 1 de plus au maximum", "Marie D. (2), Paul M. (2)")
+	expect(t, e.get(e.client(), pub), 200, "4 au total (5 au maximum)", "Marie D. (2), Paul M. (2)")
 }
 
 func TestPledgeFullListStillShowsFormToPledger(t *testing.T) {
@@ -864,7 +864,7 @@ func TestAdminListsOnlyEvent(t *testing.T) {
 	id := addList(t, e, admin, adminPath, url.Values{"name": {"Gâteaux sucrés"}, "min": {"6"}})
 	r := e.get(admin, adminPath)
 	expect(t, r, 200, "À apporter", `id="list-`+id+`"`, "Gâteaux sucrés",
-		html.EscapeString("Rien de promis pour l'instant, il en manque 6"),
+		html.EscapeString("Rien de promis pour l'instant, il en faut au moins 6"),
 		// The hints after the event name the lists too.
 		"Les stands, les créneaux et les listes à apporter sont gardés.",
 		"de ses stands, créneaux, listes à apporter et inscriptions.")
@@ -1279,7 +1279,7 @@ func TestAdminPledgeStatusColors(t *testing.T) {
 
 	body := e.get(admin, adminPath).body
 	for _, want := range []string{
-		`<strong class="stand-status need-text">Rien de promis pour l&#39;instant, il en manque 5</strong>`,
+		`<strong class="stand-status need-text">Rien de promis pour l&#39;instant, il en faut au moins 5</strong>`,
 		`<strong class="stand-status muted">Rien de promis pour l&#39;instant</strong>`,
 		`<strong class="stand-status">1 au total, c&#39;est bon</strong>`,
 	} {

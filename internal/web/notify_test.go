@@ -226,7 +226,7 @@ func TestPledgeEmail(t *testing.T) {
 	if len(msgs) != 1 || msgs[0].Subject != "Désinscription : Marie Dupont – Gâteaux sucrés (à apporter)" {
 		t.Fatalf("cancel mail: %+v", msgs)
 	}
-	for _, want := range []string{"Marie Dupont s'est désinscrit·e de « Gâteaux sucrés »", "Rien de promis pour l'instant, il en manque 21", "https://jeviensaider.example" + adminPath} {
+	for _, want := range []string{"Marie Dupont s'est désinscrit·e de « Gâteaux sucrés »", "Rien de promis pour l'instant, il en faut au moins 21", "https://jeviensaider.example" + adminPath} {
 		if !strings.Contains(msgs[0].Body, want) {
 			t.Errorf("cancel mail lacks %q:\n%s", want, msgs[0].Body)
 		}

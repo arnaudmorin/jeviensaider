@@ -38,7 +38,7 @@ templ adminView(d adminPage) {
 					<p class="big">Tous les créneaux sont couverts</p>
 				}
 				@progress(d.P.Count, d.P.Needed)
-				<p class="muted">{ itoa(d.P.Count) }/{ itoa(d.P.Needed) } places prises · { itoa(d.Volunteers) } { plural(d.Volunteers, "bénévole", "bénévoles") }</p>
+				<p class="muted">{ itoa(d.P.Count) } { plural(d.P.Count, "place prise", "places prises") } sur { itoa(d.P.Needed) } · { itoa(d.Volunteers) } { plural(d.Volunteers, "bénévole", "bénévoles") }</p>
 			</section>
 		}
 		if d.P.HasSlots() {
@@ -261,8 +261,18 @@ templ adminStand(d adminPage, st *model.StandView, first, last bool) {
 					</div>
 				</details>
 				<div class="row-actions">
-					<form method="post" action={ templ.SafeURL(d.AdminPath + "/stands/" + i64(st.ID) + "/move") }><input type="hidden" name="dir" value="up"/><button class="btn icon small" type="submit" title="Monter" aria-label={ "Monter " + st.Name } disabled?={ first }>↑</button></form>
-					<form method="post" action={ templ.SafeURL(d.AdminPath + "/stands/" + i64(st.ID) + "/move") }><input type="hidden" name="dir" value="down"/><button class="btn icon small" type="submit" title="Descendre" aria-label={ "Descendre " + st.Name } disabled?={ last }>↓</button></form>
+					<form method="post" action={ templ.SafeURL(d.AdminPath + "/stands/" + i64(st.ID) + "/move") }>
+						<input type="hidden" name="dir" value="up"/>
+						<button class="btn icon small" type="submit" title="Monter" aria-label={ "Monter " + st.Name } disabled?={ first }>
+							@iconUp()
+						</button>
+					</form>
+					<form method="post" action={ templ.SafeURL(d.AdminPath + "/stands/" + i64(st.ID) + "/move") }>
+						<input type="hidden" name="dir" value="down"/>
+						<button class="btn icon small" type="submit" title="Descendre" aria-label={ "Descendre " + st.Name } disabled?={ last }>
+							@iconDown()
+						</button>
+					</form>
 				</div>
 			</div>
 			if len(st.Slots) > 0 {
@@ -470,7 +480,7 @@ templ adminTools(d adminPage) {
 			<summary>Après l'événement</summary>
 			<form method="post" action={ templ.SafeURL(d.AdminPath + "/purge") } class="stack">
 				<h3>Effacer les noms et téléphones</h3>
-				<p class="hint">Supprime les données des { itoa(d.Volunteers) } { plural(d.Volunteers, "bénévole", "bénévoles") }. Les stands, les créneaux et les listes à apporter sont gardés.</p>
+				<p class="hint">Supprime les données de { itoa(d.Volunteers) } { plural(d.Volunteers, "bénévole", "bénévoles") }. Les stands, les créneaux et les listes à apporter sont gardés.</p>
 				<label class="check"><input type="checkbox" name="confirm" value="yes" required/> <span>Je confirme</span></label>
 				<div><button class="btn danger" type="submit">Effacer les données</button></div>
 			</form>
