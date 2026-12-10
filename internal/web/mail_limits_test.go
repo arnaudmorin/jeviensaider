@@ -15,16 +15,18 @@ var (
 	signupMailsPerEventHour   = DefaultMailLimits().SignupsPerEventPerHour
 )
 
+// The limits of "created" mails apply to the confirmation mails: they are
+// the ones sent to an address that a visitor typed.
 func TestCreationMailLimits(t *testing.T) {
 	fm := &fakeMailer{}
 	e := newEnv(t, Config{Mailer: fm, MailEnabled: true, BaseURL: "https://jeviensaider.example"})
 	c := e.client()
 	for i := 0; i < createdPerRecipientPerDay+2; i++ {
-		r := e.post(c, "/events", url.Values{"title": {"Spam"}, "admin_email": {"Victim@example.org"}})
-		expect(t, r, http.StatusSeeOther)
-		body := e.get(c, r.location).body
-		if sent := strings.Contains(body, "il vient de vous être envoyé"); sent != (i < createdPerRecipientPerDay) {
-			t.Errorf("event %d: mail announced = %v", i, sent)
+		r := e.requestEvent(c, url.Values{"title": {"Spam"}, "admin_email": {"Victim@example.org"}})
+		if i < createdPerRecipientPerDay {
+			expect(t, r, http.StatusOK, "Vérifiez votre boîte mail")
+		} else {
+			expect(t, r, http.StatusBadRequest, "Trop de demandes", `value="Spam"`)
 		}
 	}
 	if n := len(fm.take()); n != createdPerRecipientPerDay {
@@ -33,10 +35,13 @@ func TestCreationMailLimits(t *testing.T) {
 
 	// The hourly cap over all addresses.
 	for i := 0; i < createdPerHour+5; i++ {
-		e.post(c, "/events", url.Values{"title": {"Spam"}, "admin_email": {"v" + strings.Repeat("x", i) + "@example.org"}})
+		e.requestEvent(c, url.Values{"title": {"Spam"}, "admin_email": {"v" + strings.Repeat("x", i) + "@example.org"}})
 	}
 	if n := len(fm.take()); n != createdPerHour-createdPerRecipientPerDay {
-		t.Errorf("%d creation mails in the hour, want %d", n, createdPerHour-createdPerRecipientPerDay)
+		t.Errorf("%d confirmation mails in the hour, want %d", n, createdPerHour-createdPerRecipientPerDay)
+	}
+	if evs, _ := e.store.ListEventSummaries(t.Context()); len(evs) != 0 {
+		t.Errorf("%d events created without a click on the link", len(evs))
 	}
 }
 
@@ -93,7 +98,7 @@ func TestMailLimitsConfigurable(t *testing.T) {
 	e := newEnv(t, Config{Mailer: fm, MailEnabled: true, BaseURL: "https://x.example", MailLimits: &MailLimits{CreatedPerAddressPerDay: 1, PerHour: 2}})
 	c := e.client()
 	for _, to := range []string{"a@example.org", "a@example.org", "b@example.org", "c@example.org"} {
-		e.post(c, "/events", url.Values{"title": {"T"}, "admin_email": {to}})
+		e.requestEvent(c, url.Values{"title": {"T"}, "admin_email": {to}})
 	}
 	if msgs := fm.take(); len(msgs) != 2 || msgs[0].To != "a@example.org" || msgs[1].To != "b@example.org" {
 		t.Errorf("custom limits: %+v", msgs)
@@ -104,7 +109,7 @@ func TestMailLimitsConfigurable(t *testing.T) {
 	e = newEnv(t, Config{Mailer: fm, MailEnabled: true, BaseURL: "https://x.example", MailLimits: &MailLimits{}})
 	c = e.client()
 	for i := 0; i < 50; i++ {
-		e.post(c, "/events", url.Values{"title": {"T"}, "admin_email": {"a@example.org"}})
+		e.requestEvent(c, url.Values{"title": {"T"}, "admin_email": {"a@example.org"}})
 	}
 	if n := len(fm.take()); n != 50 {
 		t.Errorf("unlimited: %d mails, want 50", n)

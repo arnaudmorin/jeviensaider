@@ -1,5 +1,7 @@
 package web
 
+import "fmt"
+
 templ homeView(d homePage) {
 	@layout(d.Common, pageOpts{}) {
 		<section class="hero">
@@ -33,7 +35,7 @@ templ homeView(d homePage) {
 					<input id="home-email" aria-describedby="home-email-hint" type="email" name="admin_email" value={ d.Form.AdminEmail } required maxlength="120" autocomplete="email"/>
 					<span class="hint" id="home-email-hint">
 						if d.MailEnabled {
-							On y envoie votre lien d'organisation.
+							On y envoie un lien pour confirmer la création, puis votre lien d'organisation.
 						} else {
 							L'envoi d'e-mails n'est pas encore configuré sur ce serveur : gardez bien le lien affiché après la création.
 						}
@@ -49,9 +51,49 @@ templ homeView(d homePage) {
 						<span class="hint" id="home-password-hint">Donné par la personne qui héberge ce site.</span>
 					</div>
 				}
+				@challengesInput(d.Challenges, d.Animals)
 				<button type="submit" class="btn primary block">Créer l'événement</button>
 			</form>
 		</div>
-		<p class="hint narrow center">Pas de compte à créer : vous recevez un lien secret pour tout gérer.</p>
+		<p class="hint narrow center">
+			if d.MailEnabled {
+				Pas de compte à créer : vous recevez un e-mail pour confirmer, puis un lien secret pour tout gérer.
+			} else {
+				Pas de compte à créer : vous recevez un lien secret pour tout gérer.
+			}
+		</p>
+	}
+}
+
+// challengesInput is the anti-spam: recognise the animal on each photo.
+templ challengesInput(chs []challenge, list []animal) {
+	<fieldset class="challenges">
+		<legend>Anti-spam : de quel animal s'agit-il ?</legend>
+		<div class="challenge-list">
+			for _, c := range chs {
+				<div class="challenge">
+					<img src={ "/captcha/" + c.Token } alt={ fmt.Sprintf("Photo %d", c.N) } width="140" height="140"/>
+					<input type="hidden" name={ fmt.Sprintf("captcha_%d", c.N) } value={ c.Token }/>
+					<label class="sr-only" for={ fmt.Sprintf("anti-%d", c.N) }>Animal de la photo { fmt.Sprint(c.N) }</label>
+					<select id={ fmt.Sprintf("anti-%d", c.N) } name={ fmt.Sprintf("anti_%d", c.N) } required>
+						<option value="" selected>Merci de choisir</option>
+						for _, a := range list {
+							<option value={ fmt.Sprint(a.Value) }>{ a.Label }</option>
+						}
+					</select>
+				</div>
+			}
+		</div>
+	</fieldset>
+}
+
+templ confirmSentView(d confirmSentPage) {
+	@layout(d.Common, pageOpts{}) {
+		<div class="card narrow stack">
+			<h1>Vérifiez votre boîte mail</h1>
+			<p>Un e-mail vient d'être envoyé à <strong>{ d.Email }</strong>.</p>
+			<p>Cliquez sur le lien qu'il contient dans les { fmt.Sprint(d.Hours) } heures pour créer l'événement. Rien n'est créé d'ici là.</p>
+			<p class="hint">Rien reçu ? Regardez dans les indésirables. Si l'adresse est fausse, <a href="/">recommencez</a>.</p>
+		</div>
 	}
 }

@@ -3,6 +3,7 @@
 package web
 
 import (
+	"crypto/rand"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -19,6 +20,10 @@ type Config struct {
 	BaseURL string
 	// CreatePassword, if set, is required to create a new event.
 	CreatePassword string
+	// Key is the server's secret key (KeySize bytes): it seals the anti-spam
+	// challenges and the links that confirm an event's creation. Keep it
+	// across restarts, or pending links stop working. Nil: a random key.
+	Key []byte
 	// TrustProxy makes the server honour X-Forwarded-For / X-Forwarded-Proto.
 	TrustProxy bool
 	// PostsPerMinute is the per-IP rate limit on POST requests (0: default 60).
@@ -47,6 +52,9 @@ type Server struct {
 	limiter *limiter
 	mails   *mailBudget
 	now     func() time.Time
+	seal    *sealer
+	// usedNonces holds the anti-spam challenges already answered.
+	usedNonces *nonceSet
 }
 
 // New builds a Server.
@@ -68,6 +76,21 @@ func New(st *store.Store, cfg Config) (*Server, error) {
 	if s.now == nil {
 		s.now = time.Now
 	}
+	key := cfg.Key
+	if key == nil {
+		key = make([]byte, KeySize)
+		if _, err := rand.Read(key); err != nil {
+			return nil, err
+		}
+	}
+	var err error
+	if s.seal, err = newSealer(key); err != nil {
+		return nil, err
+	}
+	s.usedNonces = newNonceSet()
+	if _, err := captchaPhotos(); err != nil {
+		return nil, err
+	}
 	return s, nil
 }
 
@@ -77,6 +100,8 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /{$}", s.home)
 	mux.HandleFunc("POST /events", s.createEvent)
+	mux.HandleFunc("GET /events/confirm/{token}", s.confirmEvent)
+	mux.HandleFunc("GET /captcha/{token}", s.captchaImage)
 	mux.HandleFunc("GET /healthz", s.healthz)
 	mux.Handle("GET /static/", s.staticHandler())
 
