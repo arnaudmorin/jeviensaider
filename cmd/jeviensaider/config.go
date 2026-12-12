@@ -17,9 +17,10 @@ import (
 type config struct {
 	addr           string
 	dbPath         string
+	keyPath        string // server key; default: next to the database
 	baseURL        string // without a trailing slash
 	trustProxy     bool
-	createPassword string          // empty: anyone can create events
+	createPassword string          // empty: anyone who passes the anti-spam (and confirms by e-mail) can create events
 	retention      store.Retention // from -retention-days and -retention-max-days
 	smtp           *mail.Config
 	mailLimits     web.MailLimits
@@ -59,6 +60,7 @@ func loadConfig(args []string) (*config, error) {
 	}
 	fs.StringVar(&c.addr, "addr", env("JEVIENSAIDER_ADDR", ":8080"), "listen address (env JEVIENSAIDER_ADDR)")
 	fs.StringVar(&c.dbPath, "db", env("JEVIENSAIDER_DB", "jeviensaider.db"), "SQLite database file (env JEVIENSAIDER_DB)")
+	fs.StringVar(&c.keyPath, "key", env("JEVIENSAIDER_KEY_FILE", ""), "server key file, made on first start (default: the database file + .key) (env JEVIENSAIDER_KEY_FILE)")
 	fs.StringVar(&c.baseURL, "base-url", env("JEVIENSAIDER_BASE_URL", ""), "public URL, e.g. https://jeviensaider.example.org (env JEVIENSAIDER_BASE_URL)")
 	fs.BoolVar(&c.trustProxy, "trust-proxy", trustProxy, "trust X-Forwarded-* headers from a reverse proxy (env JEVIENSAIDER_TRUST_PROXY)")
 	fs.IntVar(&retentionDays, "retention-days", retention, "delete events this many days after their last day of activity when the organiser chose none, 0 to keep them forever (env JEVIENSAIDER_RETENTION_DAYS)")
@@ -66,6 +68,9 @@ func loadConfig(args []string) (*config, error) {
 	fs.BoolVar(&c.healthcheck, "healthcheck", false, "query /healthz on the listen address and exit 0 if healthy (for container health checks)")
 	fs.Parse(args)
 	c.baseURL = strings.TrimRight(c.baseURL, "/")
+	if c.keyPath == "" {
+		c.keyPath = c.dbPath + ".key"
+	}
 	if c.retention, err = store.NewRetention(retentionDays, retentionMaxDays); err != nil {
 		return nil, err
 	}
@@ -76,8 +81,8 @@ func loadConfig(args []string) (*config, error) {
 	if c.smtp, err = smtpFromEnv(c.baseURL); err != nil {
 		return nil, err
 	}
-	if err := checkOpenCreation(c.smtp, c.createPassword); err != nil {
-		return nil, err
+	if _, err := boolFromEnv("JEVIENSAIDER_OPEN_CREATION", false); err != nil {
+		return nil, err // no longer used, but a typo there is still a typo
 	}
 	if c.mailLimits, err = mailLimitsFromEnv(); err != nil {
 		return nil, err

@@ -3,6 +3,7 @@ package web
 import (
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -22,6 +24,8 @@ type env struct {
 	t     *testing.T
 	ts    *httptest.Server
 	store *store.Store
+	seal  *sealer     // the server's, to answer the anti-spam
+	mails *fakeMailer // the server's Mailer, if it is a fakeMailer
 
 	mu    sync.Mutex
 	clock time.Time // the server's clock
@@ -49,6 +53,13 @@ func newEnv(t *testing.T, cfg Config) *env {
 		return e.clock
 	}
 	cfg.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	if cfg.Key == nil {
+		cfg.Key = []byte(strings.Repeat("k", KeySize))
+	}
+	if e.seal, err = newSealer(cfg.Key); err != nil {
+		t.Fatal(err)
+	}
+	e.mails, _ = cfg.Mailer.(*fakeMailer)
 	if cfg.PostsPerMinute == 0 {
 		cfg.PostsPerMinute = 10000
 	}
@@ -75,7 +86,79 @@ type resp struct {
 	header   http.Header
 }
 
+// do sends a request. A POST to /events without a "captcha_1" field is
+// a visitor creating an event: it gets the anti-spam from the home page and
+// answers it, then, if a confirmation mail is sent, follows its link (and
+// removes that mail from e.mails). Set "captcha_1" to test the anti-spam
+// itself.
 func (e *env) do(c *http.Client, method, path string, form url.Values, hdr map[string]string) resp {
+	e.t.Helper()
+	if method == "POST" && path == "/events" && form != nil && !form.Has("captcha_1") {
+		form = e.solveChallenges(c, form)
+		r := e.send(c, method, path, form, hdr)
+		if r.code == http.StatusOK && e.mails != nil && strings.Contains(r.body, "Vérifiez votre boîte mail") {
+			return e.get(c, e.takeConfirmLink())
+		}
+		return r
+	}
+	return e.send(c, method, path, form, hdr)
+}
+
+// requestEvent posts the creation form with the right anti-spam answers,
+// and does not follow any confirmation link.
+func (e *env) requestEvent(c *http.Client, form url.Values) resp {
+	e.t.Helper()
+	return e.send(c, "POST", "/events", e.solveChallenges(c, form), nil)
+}
+
+var challengeRe = regexp.MustCompile(`name="captcha_(\d+)" value="([^"]+)"`)
+
+// solveChallenges returns form with the right answers to the anti-spam of a
+// fresh home page.
+func (e *env) solveChallenges(c *http.Client, form url.Values) url.Values {
+	e.t.Helper()
+	form = maps.Clone(form)
+	ms := challengeRe.FindAllStringSubmatch(e.send(c, "GET", "/", nil, nil).body, -1)
+	if len(ms) != challengeCount {
+		e.t.Fatalf("%d challenges on the home page", len(ms))
+	}
+	for _, m := range ms {
+		var d challengeData
+		if err := e.seal.open(purposeCaptcha, m[2], e.now(), &d); err != nil {
+			e.t.Fatal(err)
+		}
+		form.Set("captcha_"+m[1], m[2])
+		form.Set("anti_"+m[1], strconv.Itoa(d.Animal))
+	}
+	return form
+}
+
+// takeConfirmLink removes the last confirmation mail from e.mails and
+// returns the path of its link.
+func (e *env) takeConfirmLink() string {
+	e.t.Helper()
+	f := e.mails
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i := len(f.msgs) - 1; i >= 0; i-- {
+		if m := confirmLinkRe.FindString(f.msgs[i].Body); m != "" {
+			f.msgs = slices.Delete(f.msgs, i, i+1)
+			return m
+		}
+	}
+	e.t.Fatal("no confirmation mail")
+	return ""
+}
+
+var confirmLinkRe = regexp.MustCompile(`/events/confirm/[A-Za-z0-9_-]+`)
+
+func (e *env) now() time.Time {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.clock
+}
+
+func (e *env) send(c *http.Client, method, path string, form url.Values, hdr map[string]string) resp {
 	e.t.Helper()
 	var body io.Reader
 	if form != nil {

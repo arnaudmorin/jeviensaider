@@ -221,9 +221,10 @@ func (r *statusRecorder) WriteHeader(code int) {
 	r.ResponseWriter.WriteHeader(code)
 }
 
-var secretPath = regexp.MustCompile(`^/(a|e/[^/]+/me)/[^/]+`)
+var secretPath = regexp.MustCompile(`^/(a|e/[^/]+/me|events/confirm|captcha)/[^/]+`)
 
-// redactPath hides admin and edit tokens so they never end up in logs.
+// redactPath hides admin and edit tokens, and the sealed tokens of
+// confirmation links and challenges, so they never end up in logs.
 func redactPath(p string) string {
 	return secretPath.ReplaceAllString(p, "/$1/***")
 }

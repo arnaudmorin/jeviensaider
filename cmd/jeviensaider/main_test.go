@@ -103,12 +103,12 @@ func TestCleanupLoop(t *testing.T) {
 }
 
 func TestLoadConfig(t *testing.T) {
-	for _, k := range []string{"ADDR", "DB", "BASE_URL", "TRUST_PROXY", "RETENTION_DAYS", "RETENTION_MAX_DAYS", "CREATE_PASSWORD", "OPEN_CREATION", "SMTP_HOST",
+	for _, k := range []string{"ADDR", "DB", "BASE_URL", "TRUST_PROXY", "RETENTION_DAYS", "RETENTION_MAX_DAYS", "CREATE_PASSWORD", "OPEN_CREATION", "SMTP_HOST", "KEY_FILE",
 		"MAIL_CREATED_PER_ADDRESS_PER_DAY", "MAIL_CREATED_PER_HOUR", "MAIL_SIGNUPS_PER_EVENT_PER_HOUR", "MAIL_PER_HOUR"} {
 		t.Setenv("JEVIENSAIDER_"+k, "")
 	}
 	c, err := loadConfig(nil)
-	if err != nil || c.addr != ":8080" || c.dbPath != "jeviensaider.db" || c.trustProxy || c.retention.DefaultDays != 60 || c.smtp != nil {
+	if err != nil || c.addr != ":8080" || c.dbPath != "jeviensaider.db" || c.trustProxy || c.retention.DefaultDays != 60 || c.smtp != nil || c.keyPath != "jeviensaider.db.key" {
 		t.Fatalf("defaults: %+v %v", c, err)
 	}
 
@@ -130,9 +130,6 @@ func TestLoadConfig(t *testing.T) {
 	} {
 		t.Run(key, func(t *testing.T) {
 			t.Setenv(key, bad)
-			if key == "JEVIENSAIDER_OPEN_CREATION" {
-				t.Setenv("JEVIENSAIDER_SMTP_HOST", "smtp.example.org")
-			}
 			if _, err := loadConfig(nil); err == nil || !strings.Contains(err.Error(), key) {
 				t.Errorf("%s=%q: %v", key, bad, err)
 			}

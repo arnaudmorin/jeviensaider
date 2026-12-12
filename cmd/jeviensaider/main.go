@@ -78,9 +78,18 @@ func serve(cfg *config) int {
 	}
 	defer st.Close()
 
+	key, err := loadOrCreateKey(cfg.keyPath)
+	if err != nil {
+		logger.Error("server key", "err", err)
+		return 1
+	}
+	if os.Getenv("JEVIENSAIDER_OPEN_CREATION") != "" {
+		logger.Warn("JEVIENSAIDER_OPEN_CREATION is no longer used: e-mails are allowed without a creation password, since creating an event needs the anti-spam and a confirmation by e-mail")
+	}
 	srv, err := web.New(st, web.Config{
 		BaseURL:        cfg.baseURL,
 		CreatePassword: cfg.createPassword,
+		Key:            key,
 		TrustProxy:     cfg.trustProxy,
 		Retention:      cfg.retention,
 		Mailer:         mailQueue,

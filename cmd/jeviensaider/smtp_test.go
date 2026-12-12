@@ -3,8 +3,6 @@ package main
 import (
 	"strings"
 	"testing"
-
-	"jeviensaider/internal/mail"
 )
 
 func TestSMTPFromEnv(t *testing.T) {
@@ -47,17 +45,15 @@ func TestSMTPFromEnv(t *testing.T) {
 	}
 }
 
-func TestCheckOpenCreation(t *testing.T) {
-	cfg := &mail.Config{Host: "smtp.example.org"}
+// E-mails no longer need a creation password: creating an event needs the
+// anti-spam and a confirmation by e-mail.
+func TestMailWithoutCreatePassword(t *testing.T) {
+	t.Setenv("JEVIENSAIDER_CREATE_PASSWORD", "")
 	t.Setenv("JEVIENSAIDER_OPEN_CREATION", "")
-	if checkOpenCreation(nil, "") != nil || checkOpenCreation(cfg, "secret") != nil {
-		t.Error("refused a safe configuration")
-	}
-	if err := checkOpenCreation(cfg, ""); err == nil || !strings.Contains(err.Error(), "JEVIENSAIDER_CREATE_PASSWORD") {
-		t.Errorf("open creation with e-mails: %v", err)
-	}
-	t.Setenv("JEVIENSAIDER_OPEN_CREATION", "true")
-	if checkOpenCreation(cfg, "") != nil {
-		t.Error("explicit opt-in refused")
+	t.Setenv("JEVIENSAIDER_BASE_URL", "https://jeviensaider.fr")
+	t.Setenv("JEVIENSAIDER_SMTP_HOST", "smtp.example.org")
+	c, err := loadConfig(nil)
+	if err != nil || c.smtp == nil || c.createPassword != "" {
+		t.Fatalf("%+v %v", c, err)
 	}
 }

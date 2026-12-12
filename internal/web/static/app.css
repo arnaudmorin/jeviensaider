@@ -258,6 +258,9 @@ label.check input { width: 22px; height: 22px; margin: 1px 0 0; accent-color: va
 .copy-row input { flex: 1; }
 fieldset { border: 0; margin: 0; padding: 0; }
 legend { font-weight: 700; font-size: 1rem; padding: 0; margin-bottom: 8px; }
+.challenge-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.challenge { display: flex; flex-direction: column; gap: 8px; }
+.challenge img { width: 100%; height: auto; aspect-ratio: 1; object-fit: cover; border-radius: 12px; background: var(--fill); }
 
 .segmented { display: flex; flex-wrap: wrap; background: var(--fill); border-radius: 12px; padding: 4px; gap: 4px; }
 .segmented + p { margin-top: 12px; }
