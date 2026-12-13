@@ -3,6 +3,7 @@
 *.db
 *.db-wal
 *.db-shm
+*.db.key
 backup-*.db
 .env
 # Generated from the .templ pages by `make generate`

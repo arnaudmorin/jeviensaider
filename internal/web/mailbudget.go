@@ -13,6 +13,7 @@ import (
 // which would also get its domain blacklisted. A limit of 0 means no limit.
 type MailLimits struct {
 	CreatedPerAddressPerDay int // "event created" mails to one address, per day
+	CreatedPerIPPerHour     int // confirmation mails asked from one IP address (IPv6: /64), per hour
 	CreatedPerHour          int // "event created" mails, all addresses, per hour
 	SignupsPerEventPerHour  int // sign-up notifications for one event, per hour
 	PerHour                 int // all mails, per hour
@@ -20,7 +21,7 @@ type MailLimits struct {
 
 // DefaultMailLimits are used when Config.MailLimits is nil.
 func DefaultMailLimits() MailLimits {
-	return MailLimits{CreatedPerAddressPerDay: 3, CreatedPerHour: 30, SignupsPerEventPerHour: 20, PerHour: 300}
+	return MailLimits{CreatedPerAddressPerDay: 3, CreatedPerIPPerHour: 5, CreatedPerHour: 30, SignupsPerEventPerHour: 20, PerHour: 300}
 }
 
 // windowCounter counts hits per key over fixed time windows. Its memory is
@@ -83,6 +84,7 @@ func (c *windowCounter) allow(key string, max int, now time.Time) bool {
 type mailBudget struct {
 	limits    MailLimits
 	createdTo *windowCounter // per recipient, per day
+	createdBy *windowCounter // confirmation mails per client IP, per hour
 	created   *windowCounter // all "created" mails, per hour
 	signups   *windowCounter // per event, per hour
 	all       *windowCounter // all mails, per hour
@@ -92,6 +94,7 @@ func newMailBudget(limits MailLimits) *mailBudget {
 	return &mailBudget{
 		limits:    limits,
 		createdTo: newWindowCounter(24 * time.Hour),
+		createdBy: newWindowCounter(time.Hour),
 		created:   newWindowCounter(time.Hour),
 		signups:   newWindowCounter(time.Hour),
 		all:       newWindowCounter(time.Hour),
@@ -104,11 +107,19 @@ func (b *mailBudget) allowMail(now time.Time) bool {
 	return b.all.allow("", b.limits.PerHour, now)
 }
 
+// allowCreatedBy records a confirmation mail asked from the client ip, and
+// reports whether it is within the limit per IP. It is checked before the
+// other limits, so that one client cannot use up the hourly limit of the
+// whole site.
+func (b *mailBudget) allowCreatedBy(ip string, now time.Time) bool {
+	return b.createdBy.allow(ip, b.limits.CreatedPerIPPerHour, now)
+}
+
 // allowCreated records an "event created" mail to addr, and reports whether
 // it is within the limits; if not, why says which one.
 func (b *mailBudget) allowCreated(addr string, now time.Time) (ok bool, why string) {
 	if !b.createdTo.allow(strings.ToLower(addr), b.limits.CreatedPerAddressPerDay, now) {
-		return false, "too many for this address today"
+		return false, whyAddress
 	}
 	if !b.created.allow("", b.limits.CreatedPerHour, now) {
 		return false, "too many events created this hour"

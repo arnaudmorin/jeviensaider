@@ -52,16 +52,20 @@ func Slugify(s string) string {
 	return out
 }
 
-// CreateEvent inserts e, filling in ID, Slug, AdminToken and Status.
+// CreateEvent inserts e, filling in ID, Slug, Status and AdminToken (unless
+// it is already set: a token derived from a confirmation link makes a second
+// click find the same event).
 func (s *Store) CreateEvent(ctx context.Context, e *model.Event) error {
 	return insertEvent(ctx, s.db, e)
 }
 
-// insertEvent inserts e with a new slug and admin token, open unless
-// e.Status is set, and fills in its ID.
+// insertEvent inserts e with a new slug, a new admin token unless
+// e.AdminToken is set, open unless e.Status is set, and fills in its ID.
 func insertEvent(ctx context.Context, q querier, e *model.Event) error {
 	e.Slug = Slugify(e.Title) + "-" + shortID()
-	e.AdminToken = Token()
+	if e.AdminToken == "" {
+		e.AdminToken = Token()
+	}
 	if e.Status == "" {
 		e.Status = model.StatusOpen
 	}

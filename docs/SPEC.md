@@ -29,7 +29,7 @@ secret links (random 256-bit tokens, base64url).
 | **Volunteer** | personal link `/e/<slug>/me/<token>`, also kept in a cookie (`v<eventID>`, path `/e/<slug>`, HttpOnly, SameSite=Lax, 1 year) | see and cancel their slots and pledges, change their name and phone, replace their link |
 | **Organiser** | admin link `/a/<token>` | everything about one event |
 | **Super-admin** | shell access to the server | list, show and delete any event (`jeviensaider events`) |
-| **Creator** | the creation password, if `JEVIENSAIDER_CREATE_PASSWORD` is set | create (or duplicate) events |
+| **Creator** | the confirmation mail (with e-mails enabled), and the creation password if `JEVIENSAIDER_CREATE_PASSWORD` is set | create (or duplicate) events |
 
 ## 3. Domain
 
@@ -123,8 +123,27 @@ Pledge rules:
 - Form: title (required), date, location, description, organiser e-mail
   (required, strict format), "e-mail me at each sign-up" (checked by
   default), and the creation password when configured.
-- On success the organiser lands on the admin page. The admin link is also
-  e-mailed to them (when e-mail is enabled and within the limits, §6).
+- **Anti-spam**, against the bots that fill in any form:
+  - a honeypot field `website`, hidden by CSS, as on the sign-up forms. If it
+    is filled in, the bot gets the usual answer (the "check your mailbox"
+    page, or a redirect home without e-mails) and nothing is done;
+  - a hidden `form_token`: the time the form was shown, sealed (AES-GCM with
+    the server key). The form must be sent between 3 seconds and 24 hours
+    after. Otherwise it is shown again with its values and a new token. The
+    home page is `no-store`.
+- **With e-mail enabled**: nothing is stored. The form is sealed in a token
+  valid 24 hours and mailed as `/events/confirm/<token>`; the page says to
+  check the mailbox. The mail holds no text typed in the form. `GET` on the
+  link shows the event and a button and creates nothing (mail scanners open
+  links); the button `POST`s to the same URL, which creates the event and
+  sends the links mail. The admin token is an HMAC of a random value in the
+  link, so the link then leads to the same event. The store keeps another
+  HMAC of that value (table `confirmations`) until the link expires, so the
+  link cannot create the event again after it is deleted. The retention is
+  capped by the current maximum.
+- **Without e-mail**: the event is created at once.
+- After creation the organiser lands on the admin page. The admin link is
+  also e-mailed to them (when e-mail is enabled and within the limits, §6).
 
 ### 4.2 Public event page `/e/<slug>`
 
@@ -537,16 +556,18 @@ It works like a slot sign-up, with these differences:
 ## 5. Configuration
 
 Flags and environment variables, documented in the README and
-`.env.example`: listen address, database file, public URL, trust proxy
-headers, retention (default and maximum), creation password, SMTP settings, "open creation"
-opt-out, and the four e-mail limits. An empty variable counts as unset.
+`.env.example`: listen address, database file, server key file (default:
+next to the database, created on first start), public URL, trust proxy
+headers, retention (default and maximum), creation password, SMTP settings,
+and the four e-mail limits. `JEVIENSAIDER_OPEN_CREATION` is ignored (still
+checked as a boolean). An empty variable counts as unset.
 Invalid values stop the program at startup with a clear message; nothing
 silently falls back to a default.
 
 ## 6. Security and privacy rules
 
-- **Secrets**: admin and personal tokens are never logged (paths are
-  redacted), never sent in Referer (`Referrer-Policy: same-origin`), and
+- **Secrets**: admin and personal tokens and confirmation links are never
+  logged (paths are redacted), never sent in Referer (`Referrer-Policy: same-origin`), and
   pages that show them are `Cache-Control: no-store`.
 - **Calendar file**: the `.ics` file of a volunteer holds no token and no
   data about volunteers (no name, phone or comment). Text fields are escaped
@@ -561,10 +582,13 @@ silently falls back to a default.
   and 500 slots per event; bounded memory for every in-memory counter. An
   event has at most 10 pledge lists, and a pledge list has at most 200
   pledges.
-- **E-mail abuse**: with SMTP on, the server refuses to start without a
-  creation password (unless `JEVIENSAIDER_OPEN_CREATION=true`). Limits, all
-  configurable: 3 mails with an event's links (creation, duplication or
-  resend) per address per day, 30 per hour in total,
+- **E-mail abuse**: a mail to a typed address needs the anti-spam first, and
+  the confirmation mail holds no text typed in the form.
+  Limits, all configurable: 3 confirmation mails or mails with an event's
+  links (duplication or resend) per address per day, 5 confirmation mails
+  per client IP (per /64 for IPv6) per hour, checked first so that one
+  client cannot use up the next limit, 30 per hour in total
+  (the links mail after a confirmation does not count again),
   20 sign-up or pledge notifications per event per hour (then one "paused"
   notice),
   300 mails per hour overall. No CR/LF in headers.

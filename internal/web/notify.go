@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"text/template"
+	"time"
 
 	"jeviensaider/internal/mail"
 	"jeviensaider/internal/model"
@@ -44,6 +45,21 @@ Prochaines étapes :
 Vous recevrez un e-mail à chaque inscription ou désinscription. Vous pouvez les désactiver depuis la page d'administration, dans « Modifier l'événement ».
 {{end}}
 {{if .Resent}}Si vous n'organisez pas cet événement{{else}}Si vous n'avez pas créé cet événement{{end}}, ignorez simplement ce message.
+
+-- 
+Je viens aider
+{{end}}
+
+{{define "confirm"}}Bonjour,
+
+Quelqu'un, sans doute vous, a demandé à créer un événement sur Je viens aider avec cette adresse e-mail.
+
+Pour le créer, ouvrez ce lien dans les {{.Hours}} heures, vérifiez l'événement et cliquez sur « Créer l'événement » :
+{{.ConfirmURL}}
+
+Vous recevrez ensuite son lien d'administration par e-mail.
+
+Si vous n'avez rien demandé, ignorez simplement ce message : rien ne sera créé.
 
 -- 
 Je viens aider
@@ -131,6 +147,21 @@ func (s *Server) sendLinks(r *http.Request, ev *model.Event, resent bool) bool {
 		s.log.Warn("links mail not sent: "+why, "to", ev.AdminEmail)
 		return false
 	}
+	return s.mailLinks(r, ev, resent)
+}
+
+// sendLinksConfirmed e-mails the links of an event just created from a
+// confirmation link. The confirmation mail already counted in the limits of
+// "created" mails, and the address is now verified: only the site's hourly
+// limit applies.
+func (s *Server) sendLinksConfirmed(r *http.Request, ev *model.Event) bool {
+	if s.cfg.Mailer == nil || ev.AdminEmail == "" {
+		return false
+	}
+	return s.mailLinks(r, ev, false)
+}
+
+func (s *Server) mailLinks(r *http.Request, ev *model.Event, resent bool) bool {
 	subject := "Votre événement « " + ev.Title + " » est créé"
 	if resent {
 		subject = "Les liens de votre événement « " + ev.Title + " »"
@@ -145,6 +176,39 @@ func (s *Server) sendLinks(r *http.Request, ev *model.Event, resent bool) bool {
 			"PublicURL": s.absURL(r, eventURL(ev)),
 		}),
 	})
+}
+
+// Reasons that sendConfirmation gives when a limit stops the mail.
+const (
+	whyAddress = "too many for this address today"
+	whyIP      = "too many from this IP address this hour"
+)
+
+// sendConfirmation e-mails the link to the page that creates a pending
+// event. It returns "" if the mail was queued, else which limit stopped it.
+// The mail holds no text typed in the form: a bot cannot use it to send its
+// own text to someone.
+func (s *Server) sendConfirmation(r *http.Request, p pendingEvent, token string) string {
+	if s.cfg.Mailer == nil {
+		return "no mailer"
+	}
+	if !s.mails.allowCreatedBy(s.clientIP(r), s.now()) {
+		return whyIP
+	}
+	if ok, why := s.mails.allowCreated(p.AdminEmail, s.now()); !ok {
+		return why
+	}
+	if !s.sendMail(mail.Message{
+		To:      p.AdminEmail,
+		Subject: "Confirmez la création de votre événement",
+		Body: renderMail("confirm", map[string]any{
+			"ConfirmURL": s.absURL(r, confirmURL(token)),
+			"Hours":      int(confirmTTL / time.Hour),
+		}),
+	}) {
+		return "hourly limit of the site"
+	}
+	return ""
 }
 
 // notifiesSignups says whether the organiser wants an e-mail for each
