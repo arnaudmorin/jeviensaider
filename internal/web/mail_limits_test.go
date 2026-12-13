@@ -1,6 +1,7 @@
 package web
 
 import (
+	"fmt"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -15,28 +16,33 @@ var (
 	signupMailsPerEventHour   = DefaultMailLimits().SignupsPerEventPerHour
 )
 
+// The limits of "created" mails apply to the confirmation mails: they are
+// the ones sent to an address that a visitor typed.
 func TestCreationMailLimits(t *testing.T) {
 	fm := &fakeMailer{}
-	e := newEnv(t, Config{Mailer: fm, MailEnabled: true, BaseURL: "https://jeviensaider.example"})
+	e := newEnv(t, Config{Mailer: fm, MailEnabled: true, BaseURL: "https://jeviensaider.example", TrustProxy: true})
 	c := e.client()
 	for i := 0; i < createdPerRecipientPerDay+2; i++ {
-		r := e.post(c, "/events", url.Values{"title": {"Spam"}, "admin_email": {"Victim@example.org"}})
-		expect(t, r, http.StatusSeeOther)
-		body := e.get(c, r.location).body
-		if sent := strings.Contains(body, "il vient de vous être envoyé"); sent != (i < createdPerRecipientPerDay) {
-			t.Errorf("event %d: mail announced = %v", i, sent)
+		r := e.requestEvent(c, url.Values{"title": {"Spam"}, "admin_email": {"Victim@example.org"}})
+		if i < createdPerRecipientPerDay {
+			expect(t, r, http.StatusOK, "Vérifiez votre boîte mail")
+		} else {
+			expect(t, r, http.StatusBadRequest, "Trop de demandes", `value="Spam"`)
 		}
 	}
 	if n := len(fm.take()); n != createdPerRecipientPerDay {
 		t.Errorf("%d mails to one address, want %d", n, createdPerRecipientPerDay)
 	}
 
-	// The hourly cap over all addresses.
+	// The hourly cap over all addresses, from many clients.
 	for i := 0; i < createdPerHour+5; i++ {
-		e.post(c, "/events", url.Values{"title": {"Spam"}, "admin_email": {"v" + strings.Repeat("x", i) + "@example.org"}})
+		e.requestEventFrom(c, fmt.Sprintf("192.0.2.%d", i+1), url.Values{"title": {"Spam"}, "admin_email": {"v" + strings.Repeat("x", i) + "@example.org"}})
 	}
 	if n := len(fm.take()); n != createdPerHour-createdPerRecipientPerDay {
-		t.Errorf("%d creation mails in the hour, want %d", n, createdPerHour-createdPerRecipientPerDay)
+		t.Errorf("%d confirmation mails in the hour, want %d", n, createdPerHour-createdPerRecipientPerDay)
+	}
+	if evs, _ := e.store.ListEventSummaries(t.Context()); len(evs) != 0 {
+		t.Errorf("%d events created without a click on the link", len(evs))
 	}
 }
 
@@ -93,7 +99,7 @@ func TestMailLimitsConfigurable(t *testing.T) {
 	e := newEnv(t, Config{Mailer: fm, MailEnabled: true, BaseURL: "https://x.example", MailLimits: &MailLimits{CreatedPerAddressPerDay: 1, PerHour: 2}})
 	c := e.client()
 	for _, to := range []string{"a@example.org", "a@example.org", "b@example.org", "c@example.org"} {
-		e.post(c, "/events", url.Values{"title": {"T"}, "admin_email": {to}})
+		e.requestEvent(c, url.Values{"title": {"T"}, "admin_email": {to}})
 	}
 	if msgs := fm.take(); len(msgs) != 2 || msgs[0].To != "a@example.org" || msgs[1].To != "b@example.org" {
 		t.Errorf("custom limits: %+v", msgs)
@@ -104,9 +110,42 @@ func TestMailLimitsConfigurable(t *testing.T) {
 	e = newEnv(t, Config{Mailer: fm, MailEnabled: true, BaseURL: "https://x.example", MailLimits: &MailLimits{}})
 	c = e.client()
 	for i := 0; i < 50; i++ {
-		e.post(c, "/events", url.Values{"title": {"T"}, "admin_email": {"a@example.org"}})
+		e.requestEvent(c, url.Values{"title": {"T"}, "admin_email": {"a@example.org"}})
 	}
 	if n := len(fm.take()); n != 50 {
 		t.Errorf("unlimited: %d mails, want 50", n)
 	}
+}
+
+// One client cannot use up the hourly limit of the whole site: confirmation
+// mails are limited per IP address first, and the refused ones do not count
+// in the other limits.
+func TestConfirmationMailsPerIP(t *testing.T) {
+	fm := &fakeMailer{}
+	e := newEnv(t, Config{Mailer: fm, MailEnabled: true, BaseURL: "https://x.example", TrustProxy: true,
+		MailLimits: &MailLimits{CreatedPerIPPerHour: 2, CreatedPerHour: 5}})
+	c := e.client()
+	form := func(i int) url.Values {
+		return url.Values{"title": {"T"}, "admin_email": {fmt.Sprintf("a%d@example.org", i)}}
+	}
+	for i := range 2 {
+		expect(t, e.requestEventFrom(c, "198.51.100.7", form(i)), 200, "Vérifiez votre boîte mail")
+	}
+	for i := range 5 {
+		expect(t, e.requestEventFrom(c, "198.51.100.7", form(10+i)), http.StatusBadRequest, "depuis votre connexion", `value="T"`)
+	}
+	// IPv6: one /64 is one client.
+	expect(t, e.requestEventFrom(c, "2001:db8:1:2::1", form(20)), 200)
+	expect(t, e.requestEventFrom(c, "2001:db8:1:2:ffff::9", form(21)), 200)
+	expect(t, e.requestEventFrom(c, "2001:db8:1:2::1", form(22)), http.StatusBadRequest, "depuis votre connexion")
+	// The refused requests did not use up the site's limit: one mail left.
+	expect(t, e.requestEventFrom(c, "203.0.113.5", form(30)), 200)
+	expect(t, e.requestEventFrom(c, "203.0.113.6", form(31)), http.StatusBadRequest, "en ce moment sur le site")
+	if n := len(fm.take()); n != 5 {
+		t.Errorf("%d confirmation mails, want 5", n)
+	}
+
+	// An hour later, the client can ask again.
+	e.setClock(e.now().Add(time.Hour))
+	expect(t, e.requestEventFrom(c, "198.51.100.7", form(40)), 200)
 }

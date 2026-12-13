@@ -3,6 +3,7 @@ package web
 import (
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -22,6 +23,8 @@ type env struct {
 	t     *testing.T
 	ts    *httptest.Server
 	store *store.Store
+	seal  *sealer     // the server's, to fill in the creation form
+	mails *fakeMailer // the server's Mailer, if it is a fakeMailer
 
 	mu    sync.Mutex
 	clock time.Time // the server's clock
@@ -49,6 +52,13 @@ func newEnv(t *testing.T, cfg Config) *env {
 		return e.clock
 	}
 	cfg.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	if cfg.Key == nil {
+		cfg.Key = []byte(strings.Repeat("k", KeySize))
+	}
+	if e.seal, err = newSealer(cfg.Key); err != nil {
+		t.Fatal(err)
+	}
+	e.mails, _ = cfg.Mailer.(*fakeMailer)
 	if cfg.PostsPerMinute == 0 {
 		cfg.PostsPerMinute = 10000
 	}
@@ -75,7 +85,78 @@ type resp struct {
 	header   http.Header
 }
 
+// do sends a request. A POST to /events without a "form_token" field is
+// a person creating an event: it gets a form token shown a minute ago,
+// then, if a confirmation mail is sent, opens its link and presses the
+// button (and removes that mail from e.mails). Set "form_token" to test the
+// guard itself.
 func (e *env) do(c *http.Client, method, path string, form url.Values, hdr map[string]string) resp {
+	e.t.Helper()
+	if method == "POST" && path == "/events" && form != nil && !form.Has("form_token") {
+		r := e.send(c, method, path, e.withFormToken(form), hdr)
+		if r.code == http.StatusOK && e.mails != nil && strings.Contains(r.body, "Vérifiez votre boîte mail") {
+			link := e.takeConfirmLink()
+			expect(e.t, e.get(c, link), http.StatusOK, "Créer l&#39;événement")
+			return e.send(c, "POST", link, url.Values{}, nil)
+		}
+		return r
+	}
+	return e.send(c, method, path, form, hdr)
+}
+
+// withFormToken returns form with the token of a form shown a minute ago.
+func (e *env) withFormToken(form url.Values) url.Values {
+	e.t.Helper()
+	form = maps.Clone(form)
+	shown := e.now().Add(-time.Minute)
+	tok, err := e.seal.seal(purposeForm, formStamp{Shown: shown.Unix()}, shown.Add(formTTL))
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	form.Set("form_token", tok)
+	return form
+}
+
+// requestEvent posts the creation form, filled in by a person, and does not
+// follow any confirmation link.
+func (e *env) requestEvent(c *http.Client, form url.Values) resp {
+	e.t.Helper()
+	return e.send(c, "POST", "/events", e.withFormToken(form), nil)
+}
+
+// takeConfirmLink removes the last confirmation mail from e.mails and
+// returns the path of its link.
+func (e *env) takeConfirmLink() string {
+	e.t.Helper()
+	f := e.mails
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i := len(f.msgs) - 1; i >= 0; i-- {
+		if m := confirmLinkRe.FindString(f.msgs[i].Body); m != "" {
+			f.msgs = slices.Delete(f.msgs, i, i+1)
+			return m
+		}
+	}
+	e.t.Fatal("no confirmation mail")
+	return ""
+}
+
+// requestEventFrom is requestEvent from the client IP ip, for a server
+// that trusts its proxy.
+func (e *env) requestEventFrom(c *http.Client, ip string, form url.Values) resp {
+	e.t.Helper()
+	return e.send(c, "POST", "/events", e.withFormToken(form), map[string]string{"X-Forwarded-For": ip})
+}
+
+var confirmLinkRe = regexp.MustCompile(`/events/confirm/[A-Za-z0-9_-]+`)
+
+func (e *env) now() time.Time {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.clock
+}
+
+func (e *env) send(c *http.Client, method, path string, form url.Values, hdr map[string]string) resp {
 	e.t.Helper()
 	var body io.Reader
 	if form != nil {

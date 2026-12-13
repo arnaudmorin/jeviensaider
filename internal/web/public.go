@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"time"
 
 	"jeviensaider/internal/model"
 	"jeviensaider/internal/store"
@@ -21,42 +22,249 @@ type homePage struct {
 	Error        string
 	Form         model.Event
 	Retention    retentionField
+	FormToken    string // sealed time the form was shown
+}
+
+func (s *Server) homePage(c Common, form model.Event, errMsg string) homePage {
+	return homePage{
+		Common:       c,
+		NeedPassword: s.cfg.CreatePassword != "",
+		MailEnabled:  s.cfg.MailEnabled,
+		Error:        errMsg,
+		Form:         form,
+		Retention:    s.retentionField(form.RetentionDays),
+		FormToken:    s.formToken(),
+	}
 }
 
 func (s *Server) home(w http.ResponseWriter, r *http.Request) {
-	s.render(w, r, http.StatusOK, homeView(homePage{
-		Common:       s.common(w, r, "Je viens aider"),
-		NeedPassword: s.cfg.CreatePassword != "",
-		MailEnabled:  s.cfg.MailEnabled,
-		Form:         model.Event{NotifySignups: true},
-		Retention:    s.retentionField(0),
-	}))
+	// The form holds the time it was shown: never cache the page.
+	w.Header().Set("Cache-Control", "no-store")
+	s.render(w, r, http.StatusOK, homeView(s.homePage(s.common(w, r, "Je viens aider"), model.Event{NotifySignups: true}, "")))
 }
 
+// createEvent checks the creation form. With e-mails enabled, nothing is
+// stored yet: the organiser gets a link to a page whose button creates the
+// event, which proves that the address is theirs. Without e-mails, the
+// event is created at once.
 func (s *Server) createEvent(w http.ResponseWriter, r *http.Request) {
+	// A bot filled in the field that people never see: pretend that all
+	// went well, so that it learns nothing, and do nothing.
+	if isHoneypot(r) {
+		s.log.Info("creation form: honeypot filled in")
+		if s.cfg.MailEnabled {
+			s.render(w, r, http.StatusOK, confirmSentView(confirmSentPage{
+				Common: Common{Title: "Vérifiez votre boîte mail"}, Email: clean(r.FormValue("admin_email"), maxEmail, false), Hours: int(confirmTTL / time.Hour),
+			}))
+		} else {
+			redirect(w, r, "/")
+		}
+		return
+	}
 	// An empty retention field gives the server default (stored as 0).
 	ev, err := s.readEventForm(r)
 	if !s.createPasswordOK(r) {
 		err = userError("Mot de passe de création incorrect.")
 	}
+	if terr := s.checkFormTime(r); terr != nil && err == nil {
+		err = terr
+	}
+	fail := func(err error) {
+		w.Header().Set("Cache-Control", "no-store")
+		s.render(w, r, http.StatusBadRequest, homeView(s.homePage(Common{Title: "Je viens aider"}, ev, err.Error())))
+	}
 	if err != nil {
-		s.render(w, r, http.StatusBadRequest, homeView(homePage{
-			Common: Common{Title: "Je viens aider"}, NeedPassword: s.cfg.CreatePassword != "", MailEnabled: s.cfg.MailEnabled, Error: err.Error(), Form: ev,
-			Retention: s.retentionField(ev.RetentionDays),
-		}))
+		fail(err)
 		return
 	}
-	if err := s.store.CreateEvent(r.Context(), &ev); err != nil {
+	if !s.cfg.MailEnabled {
+		if err := s.store.CreateEvent(r.Context(), &ev); err != nil {
+			s.serverError(w, r, err)
+			return
+		}
+		s.createdRedirect(w, r, &ev, s.sendLinks(r, &ev, false))
+		return
+	}
+	p := pendingFrom(ev)
+	tok, err := s.seal.seal(purposeConfirm, p, s.now().Add(confirmTTL))
+	if err != nil {
 		s.serverError(w, r, err)
 		return
 	}
-	sent := s.sendLinks(r, &ev, false)
+	switch why := s.sendConfirmation(r, p, tok); why {
+	case "":
+	case whyAddress:
+		fail(userError("Trop de demandes de création aujourd'hui avec cette adresse. Réessayez demain."))
+		return
+	case whyIP:
+		s.log.Warn("confirmation mail not sent: "+why, "ip", s.clientIP(r))
+		fail(userError("Trop de demandes de création depuis votre connexion. Réessayez dans une heure."))
+		return
+	default:
+		s.log.Warn("confirmation mail not sent: "+why, "to", p.AdminEmail)
+		fail(userError("Trop de créations d'événements en ce moment sur le site. Réessayez dans une heure."))
+		return
+	}
+	s.render(w, r, http.StatusOK, confirmSentView(confirmSentPage{
+		Common: Common{Title: "Vérifiez votre boîte mail"}, Email: p.AdminEmail, Hours: int(confirmTTL / time.Hour),
+	}))
+}
+
+// createdRedirect sends the organiser to the admin page of their new event.
+func (s *Server) createdRedirect(w http.ResponseWriter, r *http.Request, ev *model.Event, sent bool) {
 	msg := "Événement créé ! Ce lien d'administration est votre seule clé pour le gérer : ajoutez-le à vos favoris et ne le partagez qu'avec les organisateurs."
 	if s.cfg.MailEnabled && sent {
 		msg = "Événement créé ! Ce lien d'administration est votre seule clé pour le gérer : il vient de vous être envoyé à " + ev.AdminEmail + ". Ne le partagez qu'avec les organisateurs."
 	}
 	setFlash(w, "success", msg)
-	redirect(w, r, "/a/"+ev.AdminToken)
+	redirect(w, r, adminURL(ev))
+}
+
+// ---- e-mail confirmation ----
+
+const purposeConfirm = "confirm"
+
+// confirmTTL is how long a confirmation link works.
+const confirmTTL = 24 * time.Hour
+
+func confirmURL(token string) string { return "/events/confirm/" + token }
+
+type confirmSentPage struct {
+	Common
+	Email string
+	Hours int
+}
+
+type confirmPage struct {
+	Common
+	Event  model.Event
+	Action string
+}
+
+// pendingEvent is an event waiting for its confirmation. It lives only in
+// the confirmation link, sealed: nothing is stored before the click on the
+// button of that link's page.
+type pendingEvent struct {
+	Title         string `json:"t"`
+	Date          string `json:"d,omitempty"`
+	Location      string `json:"l,omitempty"`
+	Description   string `json:"s,omitempty"`
+	AdminEmail    string `json:"e"`
+	NotifySignups bool   `json:"n,omitempty"`
+	RetentionDays int    `json:"r,omitempty"`
+	// Nonce makes the admin token and the key of the link in the store:
+	// each link creates at most one event, once.
+	Nonce string `json:"x"`
+}
+
+func pendingFrom(ev model.Event) pendingEvent {
+	return pendingEvent{
+		Title: ev.Title, Date: ev.Date, Location: ev.Location, Description: ev.Description,
+		AdminEmail: ev.AdminEmail, NotifySignups: ev.NotifySignups, RetentionDays: ev.RetentionDays,
+		Nonce: randomID(16),
+	}
+}
+
+func (p pendingEvent) event() model.Event {
+	return model.Event{
+		Title: p.Title, Date: p.Date, Location: p.Location, Description: p.Description,
+		AdminEmail: p.AdminEmail, NotifySignups: p.NotifySignups, RetentionDays: p.RetentionDays,
+	}
+}
+
+// openConfirmation reads the pending event of a confirmation link. If the
+// link is not valid, or it already created an event, it answers the request
+// itself and returns false.
+func (s *Server) openConfirmation(w http.ResponseWriter, r *http.Request) (p pendingEvent, adminToken string, ok bool) {
+	w.Header().Set("Cache-Control", "no-store")
+	if err := s.seal.open(purposeConfirm, r.PathValue("token"), s.now(), &p); err != nil || p.Nonce == "" {
+		s.renderError(w, r, http.StatusNotFound,
+			"Ce lien de confirmation n'est pas valide, ou il a expiré (il fonctionne "+strconv.Itoa(int(confirmTTL/time.Hour))+" heures). Recommencez la création de l'événement depuis la page d'accueil.")
+		return p, "", false
+	}
+	adminToken = s.seal.derive("admin:" + p.Nonce)
+	if s.redirectToCreated(w, r, adminToken) {
+		return p, "", false
+	}
+	used, err := s.store.ConfirmationUsed(r.Context(), s.confirmKey(p))
+	if err != nil {
+		s.serverError(w, r, err)
+		return p, "", false
+	}
+	if used {
+		s.renderUsedLink(w, r)
+		return p, "", false
+	}
+	return p, adminToken, true
+}
+
+// confirmKey identifies a confirmation link in the store. It is not the
+// admin token, so the store does not keep the admin tokens of deleted events.
+func (s *Server) confirmKey(p pendingEvent) string { return s.seal.derive("confirm:" + p.Nonce) }
+
+// redirectToCreated sends to the admin page of the event that a link
+// already created, if it still exists, and reports whether it did. Whoever
+// holds the confirmation link was sent the admin link too.
+func (s *Server) redirectToCreated(w http.ResponseWriter, r *http.Request, adminToken string) bool {
+	ev, err := s.store.EventByAdminToken(r.Context(), adminToken)
+	if err == nil {
+		redirect(w, r, adminURL(ev))
+		return true
+	}
+	if !errors.Is(err, store.ErrNotFound) {
+		s.serverError(w, r, err)
+		return true
+	}
+	return false
+}
+
+func (s *Server) renderUsedLink(w http.ResponseWriter, r *http.Request) {
+	s.renderError(w, r, http.StatusGone, "Ce lien a déjà servi à créer un événement, qui a été supprimé depuis. Pour en créer un autre, recommencez depuis la page d'accueil.")
+}
+
+// confirmPage shows the event of a confirmation link, with the button that
+// creates it. Opening the link creates nothing: mail scanners open links.
+func (s *Server) confirmPage(w http.ResponseWriter, r *http.Request) {
+	p, _, ok := s.openConfirmation(w, r)
+	if !ok {
+		return
+	}
+	s.render(w, r, http.StatusOK, confirmView(confirmPage{
+		Common: Common{Title: "Créer l'événement"}, Event: p.event(), Action: confirmURL(r.PathValue("token")),
+	}))
+}
+
+// confirmEvent creates the event of a confirmation link. Pressing the
+// button again lands on the same event; after the event is deleted, the
+// link creates nothing.
+func (s *Server) confirmEvent(w http.ResponseWriter, r *http.Request) {
+	p, adminToken, ok := s.openConfirmation(w, r)
+	if !ok {
+		return
+	}
+	ev := p.event()
+	ev.AdminToken = adminToken
+	// The server may have restarted with other settings since the link was
+	// sent. The date was checked then, which is enough a day later.
+	if s.cfg.Retention.Enabled() {
+		ev.RetentionDays = min(ev.RetentionDays, s.cfg.Retention.Max())
+	} else {
+		ev.RetentionDays = 0
+	}
+	// The link expires at most confirmTTL from now: the store forgets it then.
+	err := s.store.CreateConfirmedEvent(r.Context(), &ev, s.confirmKey(p), s.now().Add(confirmTTL), s.now())
+	if errors.Is(err, store.ErrConfirmationUsed) {
+		// Two clicks at once: the other one created it.
+		if !s.redirectToCreated(w, r, adminToken) {
+			s.renderUsedLink(w, r)
+		}
+		return
+	}
+	if err != nil {
+		s.serverError(w, r, err)
+		return
+	}
+	s.createdRedirect(w, r, &ev, s.sendLinksConfirmed(r, &ev))
 }
 
 // createPasswordOK checks the creation password, if one is configured.

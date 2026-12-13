@@ -1,5 +1,7 @@
 package web
 
+import "fmt"
+
 templ homeView(d homePage) {
 	@layout(d.Common, pageOpts{}) {
 		<section class="hero">
@@ -33,7 +35,7 @@ templ homeView(d homePage) {
 					<input id="home-email" aria-describedby="home-email-hint" type="email" name="admin_email" value={ d.Form.AdminEmail } required maxlength="120" autocomplete="email"/>
 					<span class="hint" id="home-email-hint">
 						if d.MailEnabled {
-							On y envoie votre lien d'organisation.
+							On y envoie un lien pour confirmer la création, puis votre lien d'organisation.
 						} else {
 							L'envoi d'e-mails n'est pas encore configuré sur ce serveur : gardez bien le lien affiché après la création.
 						}
@@ -49,9 +51,57 @@ templ homeView(d homePage) {
 						<span class="hint" id="home-password-hint">Donné par la personne qui héberge ce site.</span>
 					</div>
 				}
+				<input type="hidden" name="form_token" value={ d.FormToken }/>
+				<label class="hp" aria-hidden="true">Site web <input name="website" tabindex="-1" autocomplete="off"/></label>
 				<button type="submit" class="btn primary block">Créer l'événement</button>
 			</form>
 		</div>
-		<p class="hint narrow center">Pas de compte à créer : vous recevez un lien secret pour tout gérer.</p>
+		<p class="hint narrow center">
+			if d.MailEnabled {
+				Pas de compte à créer : vous recevez un e-mail pour confirmer, puis un lien secret pour tout gérer.
+			} else {
+				Pas de compte à créer : vous recevez un lien secret pour tout gérer.
+			}
+		</p>
+	}
+}
+
+templ confirmSentView(d confirmSentPage) {
+	@layout(d.Common, pageOpts{}) {
+		<div class="card narrow stack">
+			<h1>Vérifiez votre boîte mail</h1>
+			<p>Un e-mail vient d'être envoyé à <strong>{ d.Email }</strong>.</p>
+			<p>Cliquez sur le lien qu'il contient dans les { fmt.Sprint(d.Hours) } heures pour créer l'événement. Rien n'est créé d'ici là.</p>
+			<p class="hint">Rien reçu ? Regardez dans les indésirables. Si l'adresse est fausse, <a href="/">recommencez</a>.</p>
+		</div>
+	}
+}
+
+// confirmView is the page of a confirmation link. The event is created by
+// its button, not by opening the link: mail scanners open the links of a
+// mail, but do not press buttons.
+templ confirmView(d confirmPage) {
+	@layout(d.Common, pageOpts{}) {
+		<div class="card narrow stack">
+			<h1>Créer l'événement</h1>
+			<dl class="summary">
+				<dt>Événement</dt>
+				<dd>{ d.Event.Title }</dd>
+				if d.Event.Date != "" {
+					<dt>Date</dt>
+					<dd>{ dateFR(d.Event.Date) }</dd>
+				}
+				if d.Event.Location != "" {
+					<dt>Lieu</dt>
+					<dd>{ d.Event.Location }</dd>
+				}
+				<dt>E-mail de l'organisateur</dt>
+				<dd>{ d.Event.AdminEmail }</dd>
+			</dl>
+			<form method="post" action={ templ.SafeURL(d.Action) }>
+				<button type="submit" class="btn primary block">Créer l'événement</button>
+			</form>
+			<p class="hint">Vous n'avez rien demandé ? Fermez simplement cette page : rien ne sera créé.</p>
+		</div>
 	}
 }

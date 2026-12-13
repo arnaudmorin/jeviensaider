@@ -2,6 +2,7 @@
 .github
 *.db
 *.db-shm
+*.db.key
 *.db-wal
 backup-*.db
 jeviensaider

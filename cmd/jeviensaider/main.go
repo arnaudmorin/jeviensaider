@@ -60,8 +60,8 @@ func serve(cfg *config) int {
 		sender, _ = mail.NewSMTP(*cfg.smtp) // already validated
 		l := cfg.mailLimits
 		logger.Info("e-mails enabled", "smtp", cfg.smtp.Host, "port", cfg.smtp.Port, "tls", cfg.smtp.TLS, "from", cfg.smtp.From,
-			"limits", fmt.Sprintf("%d created/address/day, %d created/hour, %d sign-ups/event/hour, %d total/hour (0 = unlimited)",
-				l.CreatedPerAddressPerDay, l.CreatedPerHour, l.SignupsPerEventPerHour, l.PerHour))
+			"limits", fmt.Sprintf("%d created/address/day, %d created/IP/hour, %d created/hour, %d sign-ups/event/hour, %d total/hour (0 = unlimited)",
+				l.CreatedPerAddressPerDay, l.CreatedPerIPPerHour, l.CreatedPerHour, l.SignupsPerEventPerHour, l.PerHour))
 	} else {
 		logger.Warn("e-mails disabled: set JEVIENSAIDER_SMTP_HOST to send them (they are only logged)")
 	}
@@ -78,9 +78,18 @@ func serve(cfg *config) int {
 	}
 	defer st.Close()
 
+	key, err := loadOrCreateKey(cfg.keyPath)
+	if err != nil {
+		logger.Error("server key", "err", err)
+		return 1
+	}
+	if os.Getenv("JEVIENSAIDER_OPEN_CREATION") != "" {
+		logger.Warn("JEVIENSAIDER_OPEN_CREATION is no longer used: e-mails are allowed without a creation password, since creating an event needs a confirmation by e-mail")
+	}
 	srv, err := web.New(st, web.Config{
 		BaseURL:        cfg.baseURL,
 		CreatePassword: cfg.createPassword,
+		Key:            key,
 		TrustProxy:     cfg.trustProxy,
 		Retention:      cfg.retention,
 		Mailer:         mailQueue,

@@ -17,7 +17,8 @@ in a single SQLite file.
 
 **For organisers**
 - Create an event and get a **secret admin link**, with no account to create.
-  The organiser's e-mail is required: the link is also sent there, and can be
+  The organiser's e-mail is required: the event is only created when they
+  open the **confirmation link** mailed there and press its button. The admin link is then sent there too, and can be
   **sent again** from the admin page (a lost e-mail, or a new address).
 - Get an **e-mail for each sign-up or cancellation** (who, which slot, what
   is still missing), which can be turned off per event.
@@ -121,14 +122,37 @@ as downloadable artifacts. They can also be built locally with
 |---|---|---|---|
 | `-addr` | `JEVIENSAIDER_ADDR` | `:8080` | Listen address |
 | `-db` | `JEVIENSAIDER_DB` | `jeviensaider.db` | SQLite file, created if missing |
+| `-key` | `JEVIENSAIDER_KEY_FILE` | *(the database file + `.key`)* | Server key, created on first start (see below) |
 | `-base-url` | `JEVIENSAIDER_BASE_URL` | *(from request)* | Public URL used in shareable links, e.g. `https://jeviensaider.fr` |
 | `-trust-proxy` | `JEVIENSAIDER_TRUST_PROXY` | `false` | Trust `X-Forwarded-*` headers when behind Caddy or nginx |
 | `-retention-days` | `JEVIENSAIDER_RETENTION_DAYS` | `60` | Delete events this many days after they end, unless the organiser chose another number; `0` or `off` keeps them forever |
 | `-retention-max-days` | `JEVIENSAIDER_RETENTION_MAX_DAYS` | `0` (180) | Longest number of days that an organiser can choose for one event; `0` or empty means 180, or `JEVIENSAIDER_RETENTION_DAYS` if longer (see below) |
 | — | `JEVIENSAIDER_CREATE_PASSWORD` | *(none)* | Password required to create an event |
 
-On a public server, set `JEVIENSAIDER_CREATE_PASSWORD` so that only the
-organisers can create events. It is read from the environment only, so it
+**Anti-spam.** The creation form stops the bots that fill in every form they
+find, with two checks that people do not see. A hidden field, as on the
+sign-up forms, is left empty by people and filled in by bots: the bot is told
+that all went well, and nothing happens. And the form must be sent between
+3 seconds and 24 hours after it was shown: bots send it at once. These checks
+do not stop a bot written for this site; the confirmation by e-mail and the
+mail limits below are there for that.
+
+**Confirmation by e-mail.** With e-mails enabled, nothing is stored when the
+form is sent. The organiser receives a link, valid 24 hours. It opens a page
+that shows the event, and the event is created when they press its button:
+mail scanners open links, but do not press buttons. The mail holds none of
+the text typed in the form, so a bot cannot use it to send its own text to
+someone. Opening the link again leads to the same event, and once the event
+is deleted, the link does not bring it back. The
+pending event lives only in that link, encrypted with the **server key**: a
+random key that the server creates on first start next to the database
+(`jeviensaider.db.key`, mode 600). Back it up with the database. If it is
+lost, a new one is created, and only the links not clicked yet stop working.
+Without e-mails, there is nothing to confirm and the event is created at
+once.
+
+`JEVIENSAIDER_CREATE_PASSWORD` is optional: set it to let only some people
+create events. It is read from the environment only, so it
 never shows up in `ps` output. It is also asked for when an organiser
 duplicates an event.
 
@@ -145,7 +169,6 @@ with these variables (environment only):
 | `JEVIENSAIDER_SMTP_TLS` | `starttls`, or `tls` on 465 | `starttls`, `tls`, or `none` for a relay on this machine or a private network, without authentication |
 | `JEVIENSAIDER_SMTP_USERNAME` / `JEVIENSAIDER_SMTP_PASSWORD` | *(none)* | Credentials, if the server requires them |
 | `JEVIENSAIDER_SMTP_FROM` | `Je viens aider <noreply@…>` | Sender, by default on the domain of `JEVIENSAIDER_BASE_URL` |
-| `JEVIENSAIDER_OPEN_CREATION` | `false` | Allow e-mails without `JEVIENSAIDER_CREATE_PASSWORD` (see below) |
 
 With SMTP enabled, `JEVIENSAIDER_BASE_URL` is required: links in e-mails are
 built from it, never from the request. The connection is always encrypted
@@ -157,17 +180,18 @@ background. If the server is unavailable they are retried for about
 (an unknown address, for example) is not retried. Settings are checked at
 startup.
 
-Creating an event sends a mail to the address the visitor types. So with
-e-mails enabled, the server refuses to start without
-`JEVIENSAIDER_CREATE_PASSWORD`; otherwise anybody could use it to e-mail
-anyone. On a private network, `JEVIENSAIDER_OPEN_CREATION=true` lifts this.
-Mails are limited in any case. Each limit is a number, or `0` / `unlimited`
+Creating an event sends a confirmation mail to the address the visitor
+types. It holds no text from the form. These mails, and all others, are
+limited.
+(`JEVIENSAIDER_OPEN_CREATION`, which used to allow e-mails without a creation
+password, is no longer needed and is ignored.) Each limit is a number, or `0` / `unlimited`
 for no limit; an invalid value stops the server:
 
 | Environment variable | Default | Limit |
 |---|---|---|
-| `JEVIENSAIDER_MAIL_CREATED_PER_ADDRESS_PER_DAY` | `3` | Mails with an event's links (creation, duplication, resend) to one address, per day |
-| `JEVIENSAIDER_MAIL_CREATED_PER_HOUR` | `30` | Mails with an event's links to all addresses, per hour |
+| `JEVIENSAIDER_MAIL_CREATED_PER_ADDRESS_PER_DAY` | `3` | Confirmation mails and mails with an event's links (duplication, resend) to one address, per day. The links mail sent after a confirmation does not count again |
+| `JEVIENSAIDER_MAIL_CREATED_PER_IP_PER_HOUR` | `5` | Confirmation mails asked from one IP address (an IPv6 /64), per hour, so that one client cannot use up the next limit. Behind a proxy, set `JEVIENSAIDER_TRUST_PROXY=true`, or every visitor has the proxy's address |
+| `JEVIENSAIDER_MAIL_CREATED_PER_HOUR` | `30` | The same mails to all addresses, per hour |
 | `JEVIENSAIDER_MAIL_SIGNUPS_PER_EVENT_PER_HOUR` | `20` | Sign-up notifications for one event, per hour; past it the organiser gets one "notifications en pause" message |
 | `JEVIENSAIDER_MAIL_PER_HOUR` | `300` | All mails, per hour |
 
